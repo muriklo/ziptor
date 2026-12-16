@@ -391,6 +391,86 @@
             flex-shrink: 0;
         }
 
+        /* Alerta de arquivos ilegíveis */
+        .warning-banner {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.4);
+            border-left: 4px solid var(--warning);
+            border-radius: 10px;
+            padding: 0.9rem 1.1rem;
+            margin-bottom: 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+        }
+        .warning-banner-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            flex-wrap: wrap;
+        }
+        .warning-banner-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: #fbbf24;
+        }
+        .warning-banner-hint {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            line-height: 1.4;
+        }
+        .warning-banner-hint code {
+            background: rgba(0, 0, 0, 0.35);
+            padding: 0.1rem 0.35rem;
+            border-radius: 4px;
+            color: var(--text-main);
+            font-size: 0.78rem;
+        }
+        .warning-banner-actions {
+            display: flex;
+            gap: 0.5rem;
+            flex-shrink: 0;
+        }
+        .warning-btn {
+            background: rgba(245, 158, 11, 0.15);
+            border: 1px solid rgba(245, 158, 11, 0.4);
+            color: #fbbf24;
+            padding: 0.35rem 0.7rem;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .warning-btn:hover {
+            background: rgba(245, 158, 11, 0.28);
+            color: #fef3c7;
+        }
+        .warning-list {
+            max-height: 180px;
+            overflow-y: auto;
+            background: rgba(9, 14, 23, 0.7);
+            border: 1px solid var(--border-light);
+            border-radius: 6px;
+            padding: 0.5rem 0.75rem;
+            font-size: 0.78rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+        .warning-list-item {
+            display: flex;
+            justify-content: space-between;
+            gap: 0.75rem;
+            color: var(--text-muted);
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            padding-bottom: 0.3rem;
+        }
+        .warning-list-item:last-child { border-bottom: none; padding-bottom: 0; }
+        .warning-list-path { word-break: break-all; color: var(--text-main); }
+        .warning-list-err { flex-shrink: 0; color: #f87171; font-weight: 600; white-space: nowrap; }
+
         .hidden { display: none !important; }
     </style>
 </head>
@@ -480,6 +560,20 @@
                 </div>
             </div>
 
+            <div id="warningBanner" class="warning-banner hidden">
+                <div class="warning-banner-header">
+                    <div>
+                        <div id="warningTitle" class="warning-banner-title"></div>
+                        <div id="warningHint" class="warning-banner-hint"></div>
+                    </div>
+                    <div class="warning-banner-actions">
+                        <button type="button" id="btnToggleWarnings" class="warning-btn">Ver lista</button>
+                        <button type="button" id="btnCopyWarnings" class="warning-btn">Copiar lista</button>
+                    </div>
+                </div>
+                <div id="warningList" class="warning-list hidden"></div>
+            </div>
+
             <div class="table-wrapper">
                 <table id="filesTable">
                     <thead>
@@ -526,6 +620,7 @@
 
                 // Estado
                 this.files = []; // { path, handle, size, excluded, reason, autoExcluded }
+                this.unreadableFiles = []; // { path, errorName, errorMessage, likelyLongPath }
                 this.folderName = '';
                 this.currentFilter = 'all';
                 this.isCompressing = false;
@@ -561,7 +656,13 @@
                     barOther: document.getElementById('barOther'),
                     lblPdf: document.getElementById('lblPdf'),
                     lblImg: document.getElementById('lblImg'),
-                    lblOther: document.getElementById('lblOther')
+                    lblOther: document.getElementById('lblOther'),
+                    warningBanner: document.getElementById('warningBanner'),
+                    warningTitle: document.getElementById('warningTitle'),
+                    warningHint: document.getElementById('warningHint'),
+                    warningList: document.getElementById('warningList'),
+                    btnToggleWarnings: document.getElementById('btnToggleWarnings'),
+                    btnCopyWarnings: document.getElementById('btnCopyWarnings')
                 };
             }
 
@@ -570,6 +671,25 @@
                 this.ui.btnCompress.addEventListener('click', () => this.handleCompress());
                 
                 this.ui.searchInput.addEventListener('input', () => this.renderTable());
+
+                this.ui.btnToggleWarnings.addEventListener('click', () => {
+                    const isHidden = this.ui.warningList.classList.toggle('hidden');
+                    this.ui.btnToggleWarnings.textContent = isHidden
+                        ? `Ver lista (${this.unreadableFiles.length})`
+                        : 'Ocultar lista';
+                });
+
+                this.ui.btnCopyWarnings.addEventListener('click', async () => {
+                    const text = this.unreadableFiles
+                        .map(u => `[${u.errorName}] (${u.path.length} chars) ${u.path}`)
+                        .join('\n');
+                    try {
+                        await navigator.clipboard.writeText(text);
+                        this.showToast('Lista de arquivos ilegíveis copiada!', 'info');
+                    } catch {
+                        this.showToast('Não foi possível copiar para a área de transferência.', 'error');
+                    }
+                });
 
                 this.ui.filterBtns.forEach(btn => {
                     btn.addEventListener('click', (e) => {
@@ -632,6 +752,8 @@
                 try {
                     this.folderName = handle.name;
                     this.files = [];
+                    this.unreadableFiles = [];
+                    this.renderWarnings();
                     
                     this.ui.btnSelect.disabled = true;
                     this.ui.btnSelect.innerHTML = '⏳ Escaneando...';
@@ -645,8 +767,17 @@
                     this.ui.lblFolderName.textContent = this.folderName;
                     
                     this.updateStats();
+                    this.renderWarnings();
                     this.renderTable();
-                    this.showToast(`Pasta carregada: ${this.files.length} arquivos encontrados.`);
+
+                    if (this.unreadableFiles.length > 0) {
+                        this.showToast(
+                            `Pasta carregada: ${this.files.length} arquivos lidos, mas ${this.unreadableFiles.length} não puderam ser lidos.`,
+                            'warning'
+                        );
+                    } else {
+                        this.showToast(`Pasta carregada: ${this.files.length} arquivos encontrados.`);
+                    }
                 } catch (err) {
                     console.error(err);
                     this.showToast('Erro ao ler a pasta', 'error');
@@ -672,12 +803,69 @@
                                 autoExcluded: info.excluded // Guarda se foi excluído pelas regras fixas
                             });
                         } catch (e) {
-                            console.warn(`Acesso negado: ${entryPath}`);
+                            const errorName = e?.name || 'Erro';
+                            const errorMessage = e?.message || String(e);
+                            const likelyLongPath = entryPath.length >= 140;
+                            this.unreadableFiles.push({
+                                path: entryPath,
+                                errorName,
+                                errorMessage,
+                                likelyLongPath
+                            });
+                            console.warn(`Erro ao ler (${errorName}): ${entryPath}`, e);
                         }
                     } else if (entry.kind === 'directory') {
-                        await this.scanDirectory(entry, entryPath);
+                        try {
+                            await this.scanDirectory(entry, entryPath);
+                        } catch (e) {
+                            const errorName = e?.name || 'Erro';
+                            const errorMessage = e?.message || String(e);
+                            this.unreadableFiles.push({
+                                path: `${entryPath}/`,
+                                errorName,
+                                errorMessage,
+                                likelyLongPath: entryPath.length >= 140
+                            });
+                            console.warn(`Erro ao abrir pasta (${errorName}): ${entryPath}`, e);
+                        }
                     }
                 }
+            }
+
+            escapeHtml(str) {
+                return String(str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            renderWarnings() {
+                const count = this.unreadableFiles.length;
+                if (count === 0) {
+                    this.ui.warningBanner.classList.add('hidden');
+                    this.ui.warningList.classList.add('hidden');
+                    this.ui.warningList.innerHTML = '';
+                    return;
+                }
+
+                const hasLongPaths = this.unreadableFiles.some(u => u.likelyLongPath);
+                this.ui.warningTitle.textContent = count === 1
+                    ? `⚠️ 1 item não pôde ser lido e NÃO será incluído no ZIP`
+                    : `⚠️ ${count} itens não puderam ser lidos e NÃO serão incluídos no ZIP`;
+                this.ui.warningHint.innerHTML = hasLongPaths
+                    ? `Causa provável: caminho completo acima de <strong>260 caracteres (limite MAX_PATH do Windows)</strong>. Contorno rápido: execute <code>subst Z: "caminho\\da\\pasta"</code> no PowerShell e selecione <code>Z:\\</code> no Ziptor.`
+                    : `Verifique se os arquivos estão bloqueados por outro programa, sem permissão de leitura ou inacessíveis na rede.`;
+
+                this.ui.btnToggleWarnings.textContent = `Ver lista (${count})`;
+                this.ui.warningList.classList.add('hidden');
+                this.ui.warningList.innerHTML = this.unreadableFiles.map(u => `
+                    <div class="warning-list-item">
+                        <span class="warning-list-path" title="${this.escapeHtml(u.errorMessage)}">${this.escapeHtml(u.path)}</span>
+                        <span class="warning-list-err">${this.escapeHtml(u.errorName)} · ${u.path.length} chars</span>
+                    </div>
+                `).join('');
+                this.ui.warningBanner.classList.remove('hidden');
             }
 
             classifyFile(name, size) {
